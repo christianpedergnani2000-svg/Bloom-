@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#101214">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<title>Bloom Viaggi</title>
+<style>
+:root{color-scheme:dark;--bg:#101214;--card:#1b1f22;--text:#eef0ec;--muted:#8d958f;--leaf:#b9dcc4}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg);color:var(--text);font:16px/1.5 -apple-system,system-ui,sans-serif}
+body{padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 24px)}
+header{display:flex;align-items:center;gap:14px;padding:14px 20px}
+h1{font:400 28px ui-serif,Georgia,serif}h2{font:600 17px system-ui;margin:18px 0 6px}
+a,button,select,input,textarea{font:inherit;color:var(--text)}
+a.b,button{background:var(--card);border:0;border-radius:20px;padding:8px 14px;text-decoration:none;display:inline-block}
+button.on,#go{background:var(--leaf);color:#101214;font-weight:600}
+nav{display:flex;gap:8px;padding:0 20px 10px;position:sticky;top:env(safe-area-inset-top);background:var(--bg);z-index:5}
+nav button{flex:1}
+section{padding:0 20px}
+.card{background:var(--card);border-radius:16px;padding:12px 14px;margin-bottom:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.row a{font-size:14px;padding:6px 12px;background:#262b2f;border-radius:16px;color:var(--leaf);text-decoration:none}
+input,select,textarea{background:#262b2f;border:0;border-radius:12px;padding:8px 10px;width:100%}
+input.n{width:80px}
+.muted{color:var(--muted);font-size:14px}
+#map{height:300px;border-radius:16px;margin:10px 0}
+.pin{display:flex;width:26px;height:26px;border-radius:50%;align-items:center;justify-content:center;color:#101214;font:700 13px system-ui;border:2px solid #101214}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}.chips button{white-space:nowrap}
+.tot{font:600 20px system-ui;margin-top:10px}
+</style>
+</head>
+<body>
+<header><a class="b" href="./">‹ Bloom</a><h1>Viaggi</h1></header>
+<nav><button data-t="voli" class="on">Voli</button><button data-t="iti">Itinerario</button><button data-t="cart">Carrello</button></nav>
+<section id="voli"></section>
+<section id="iti" hidden>
+<div class="card">
+<select id="city"><option>Tokyo</option><option>New York</option></select>
+<div class="row"><label class="muted">Arrivo <input type="date" id="ci"></label><label class="muted">Partenza <input type="date" id="co"></label></div>
+<textarea id="pref" rows="2" placeholder="Cosa ti piace? (es. paesaggi, cibo, musei, poco cammino)" style="margin-top:8px"></textarea>
+<div class="row"><button id="go">Crea itinerario</button><a id="hotel" target="_blank" rel="noopener">Cerca alloggi</a></div>
+<p id="st" class="muted" style="margin-top:6px"></p>
+</div>
+<div class="chips" id="days"></div><div id="map" hidden></div><div id="list"></div>
+</section>
+<section id="cart" hidden><p class="muted">Carrello ipotetico: nessun acquisto, solo stime.</p><div id="items"></div>
+<div class="row"><input id="nt" placeholder="Voce (es. Hotel Tokyo)"><input class="n" id="nc" type="number" placeholder="€"><button id="na">Aggiungi</button></div>
+<div class="tot" id="tot"></div></section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const API='https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+const SYS='Sei Bloom, assistente di viaggio. Rispondi SOLO con JSON valido: {"days":[{"title":"...","stops":[{"name":"...","lat":0,"lon":0,"note":"...","cost_eur":0}]}]}. Un elemento per ogni giorno, 3-4 tappe ordinate per vicinanza, in italiano. Coordinate decimali approssimative. cost_eur è una stima per persona (0 se gratis). Non inventare orari di apertura né prezzi precisi.';
+const LEGS=[['Milano','Tokyo','MIL','TYO',['2027-01-26','2027-01-27','2027-01-28']],['Tokyo','New York','TYO','NYC',['2027-02-08','2027-02-09','2027-02-10']],['New York','Milano','NYC','MIL',['2027-02-18','2027-02-19','2027-02-20']]];
+const STAY={'Tokyo':['2027-01-27','2027-02-09'],'New York':['2027-02-09','2027-02-19']};
+const COL=['#b9dcc4','#f2c98a','#9ec5f0','#e8a0b4','#c9b6f0','#f0e08a','#8fe0d6'];
+const $=s=>document.querySelector(s),get=k=>{try{return localStorage.getItem(k)}catch(e){return null}},set=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const dl=d=>new Date(d+'T12:00').toLocaleDateString('it-IT',{day:'numeric',month:'short'});
+let cart=[];try{cart=JSON.parse(get('viaggi-cart'))||[]}catch(e){}
+function drawCart(){set('viaggi-cart',JSON.stringify(cart));const w=$('#items');w.innerHTML='';let t=0;cart.forEach((x,i)=>{t+=x.c;const d=document.createElement('div');d.className='card row';const s=document.createElement('span');s.style.flex='1';s.textContent=x.t;const n=document.createElement('input');n.className='n';n.type='number';n.value=x.c;n.onchange=()=>{x.c=+n.value||0;drawCart()};const b=document.createElement('button');b.textContent='✕';b.onclick=()=>{cart.splice(i,1);drawCart()};d.append(s,n,b);w.appendChild(d)});$('#tot').textContent='Totale stimato: '+Math.round(t)+' €'}
+function add(t,c){cart.push({t,c:+c||0});drawCart()}
+$('#na').onclick=()=>{if($('#nt').value){add($('#nt').value,$('#nc').value);$('#nt').value=$('#nc').value=''}};
+// Voli
+$('#voli').innerHTML='<p class="muted">Per ogni giorno apri la ricerca e confronta i prezzi veri. Poi scrivi il prezzo e aggiungilo al carrello.</p>'+LEGS.map((l,i)=>`<h2>${l[0]} → ${l[1]}</h2>`+l[4].map(d=>`<div class="card"><b>${dl(d)}</b><div class="row"><a target="_blank" rel="noopener" href="https://www.google.com/travel/flights?q=${encodeURIComponent(`Flights from ${l[2]} to ${l[3]} on ${d} one way`)}">Google Voli</a><a target="_blank" rel="noopener" href="https://www.kayak.it/flights/${l[2]}-${l[3]}/${d}">Kayak</a><input class="n" type="number" placeholder="€" data-l="${l[0]} → ${l[1]}, ${dl(d)}"><button data-add>+</button></div></div>`).join('')).join('');
+$('#voli').onclick=e=>{if(e.target.dataset.add!==undefined){const i=e.target.previousElementSibling;if(i.value){add('Volo '+i.dataset.l,i.value);i.value=''}}};
+// Tabs
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));['voli','iti','cart'].forEach(s=>$('#'+s).hidden=s!==b.dataset.t);if(map)setTimeout(()=>map.invalidateSize(),50)});
+// Itinerario
+function defaults(){const s=STAY[$('#city').value];$('#ci').value=s[0];$('#co').value=s[1];hotel()}
+function hotel(){$('#hotel').href=`https://www.booking.com/searchresults.it.html?ss=${encodeURIComponent($('#city').value)}&checkin=${$('#ci').value}&checkout=${$('#co').value}`}
+$('#city').onchange=defaults;$('#ci').onchange=$('#co').onchange=hotel;
+let map,layer,plan=[];
+function show(sel){const w=$('#list');w.innerHTML='';$('#map').hidden=false;if(!map){map=L.map('map');L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);layer=L.layerGroup().addTo(map)}setTimeout(()=>map.invalidateSize(),50);layer.clearLayers();const pts=[];
+plan.forEach((d,di)=>{if(sel!==-1&&sel!==di)return;const h=document.createElement('h2');h.textContent='Giorno '+(di+1)+': '+d.title;w.appendChild(h);(d.stops||[]).forEach((s,si)=>{const c=document.createElement('div');c.className='card';const t=document.createElement('b');t.textContent=(si+1)+'. '+s.name;const n=document.createElement('div');n.className='muted';n.textContent=s.note+(s.cost_eur?' · circa '+s.cost_eur+' €':'');const r=document.createElement('div');r.className='row';const a=document.createElement('a');a.target='_blank';a.rel='noopener';a.textContent='Apri in Mappe';a.href='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(s.name+' '+$('#city').value);const b=document.createElement('button');b.textContent='+ Carrello';b.onclick=()=>add(s.name,s.cost_eur);r.append(a,b);c.append(t,n,r);w.appendChild(c);
+if(isFinite(s.lat)&&isFinite(s.lon)){pts.push([s.lat,s.lon]);L.marker([s.lat,s.lon],{icon:L.divIcon({className:'',iconSize:[26,26],html:`<span class="pin" style="background:${COL[di%7]}">${si+1}</span>`})}).addTo(layer).bindPopup(s.name)}})});
+if(pts.length)map.fitBounds(pts,{padding:[30,30]})}
+function chips(){const w=$('#days');w.innerHTML='';[['Tutti',-1],...plan.map((d,i)=>['G'+(i+1),i])].forEach(([t,i])=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>{[...w.children].forEach(x=>x.classList.toggle('on',x===b));show(i)};w.appendChild(b)})}
+$('#go').onclick=async()=>{
+const key=get('bloom-key')||prompt('Incolla la tua chiave API Gemini (resta solo su questo iPhone)');if(!key)return;set('bloom-key',key.trim());
+const days=Math.round((new Date($('#co').value)-new Date($('#ci').value))/864e5);if(!(days>0&&days<=14)){$('#st').textContent='Scegli date valide (massimo 14 giorni).';return}
+$('#go').disabled=true;$('#st').textContent='Sto pensando…';
+try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key.trim()},body:JSON.stringify({system_instruction:{parts:[{text:SYS}]},contents:[{role:'user',parts:[{text:`Città: ${$('#city').value}. Giorni: ${days}. Periodo: dal ${$('#ci').value} al ${$('#co').value}. Preferenze: ${$('#pref').value||'nessuna in particolare'}.`}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:8192}})});
+const j=await r.json();if(!r.ok)throw new Error(r.status===429?'Limite gratuito raggiunto, riprova più tardi.':j.error?.message||'Errore '+r.status);
+const txt=j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('').replace(/```json|```/g,'').trim();plan=JSON.parse(txt).days;if(!plan?.length)throw 0;
+$('#st').textContent='Fatto. Controlla sempre orari e prezzi prima di prenotare.';chips();$('#days').firstChild.classList.add('on');show(-1)}
+catch(e){$('#st').textContent='Non ci sono riuscito'+(e&&e.message?': '+e.message:', riprova.')}
+$('#go').disabled=false};
+defaults();drawCart();
+</script>
+</body>
+</html>

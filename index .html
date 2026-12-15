@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bloom">
+<meta name="theme-color" content="#101214">
+<link rel="apple-touch-icon" href="icon.png">
+<title>Bloom</title>
+<style>
+:root{color-scheme:dark;--bg:#101214;--card:#1b1f22;--text:#eef0ec;--muted:#8d958f;--leaf:#b9dcc4}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:var(--bg);color:var(--text);font:17px/1.5 -apple-system,system-ui,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px}
+h1{font:400 30px ui-serif,Georgia,serif}
+button{font:inherit;color:var(--text);background:var(--card);border:0;border-radius:22px;padding:9px 16px}
+#chat{flex:1;overflow-y:auto;padding:8px 20px;display:flex;flex-direction:column;gap:16px}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text}
+.me{align-self:flex-end;max-width:85%;background:var(--card);padding:10px 15px;border-radius:20px 20px 4px 20px}
+.bloom{border-left:2px solid var(--leaf);padding-left:14px}
+.empty{margin:auto;text-align:center;color:var(--muted)}
+.empty img{width:96px;border-radius:24px;margin-bottom:16px}
+nav{display:flex;gap:8px;padding:8px 20px}
+nav button{flex:1;font-size:15px}
+footer{display:flex;gap:8px;padding:6px 14px 10px;align-items:flex-end}
+textarea{flex:1;resize:none;font:inherit;color:var(--text);background:var(--card);border:0;border-radius:22px;padding:10px 16px;max-height:120px}
+#send{background:var(--leaf);color:#101214;font-weight:600}
+#prev{padding:4px 20px}#prev img{height:90px;border-radius:12px;display:block}
+</style>
+</head>
+<body>
+<header><h1>Bloom</h1><span><a href="viaggi.html" style="color:inherit;background:var(--card);border-radius:22px;padding:9px 16px;text-decoration:none;margin-right:8px">Viaggi</a><button id="new">Nuova chat</button></span></header>
+<main id="chat"></main>
+<nav>
+<button data-p="Aiutami a organizzare la giornata. Ecco cosa devo fare: ">Vita</button>
+<button data-p="Aiutami a creare un post per i social su: ">Social</button>
+<button data-p="Aiutami con il mio business. La situazione è: ">Business</button>
+</nav>
+<div id="prev" hidden></div>
+<footer><button id="pick" aria-label="Aggiungi foto">+</button><input id="file" type="file" accept="image/*" hidden><textarea id="in" rows="1" placeholder="Scrivi a Bloom"></textarea><button id="send">Invia</button></footer>
+<script>
+const URL_API='https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
+const RULES='Ti chiami Bloom e sei il mio assistente personale per la vita quotidiana, i social e i miei business. Rispondi in italiano, in modo chiaro e breve. Usa testo semplice, senza asterischi né markdown. Se non sai qualcosa, dillo. Non dire di aver fatto azioni che non puoi fare.';
+const chat=document.getElementById('chat'),input=document.getElementById('in'),send=document.getElementById('send');
+const get=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const set=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let history=[];try{history=JSON.parse(get('bloom-chat'))||[]}catch(e){}
+function add(text,who){const e=chat.querySelector('.empty');if(e)e.remove();const d=document.createElement('div');d.className='msg '+who;d.textContent=text;chat.appendChild(d);chat.scrollTop=chat.scrollHeight;return d}
+function draw(){chat.innerHTML='';if(!history.length){chat.innerHTML='<div class="empty"><img src="icon.png" alt=""><p>Come posso aiutarti?</p></div>';return}history.forEach(m=>add(m.parts[0].text,m.role==='user'?'me':'bloom'))}
+function askKey(){const k=prompt('Incolla la tua chiave API Gemini (resta solo su questo iPhone)');if(k)set('bloom-key',k.trim());return k&&k.trim()}
+let photo=null;
+const file=document.getElementById('file'),prev=document.getElementById('prev');
+document.getElementById('pick').onclick=()=>file.click();
+file.onchange=()=>{const f=file.files[0];if(!f)return;const i=new Image();i.onload=()=>{const s=Math.min(1,1280/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);const u=c.toDataURL('image/jpeg',.85);photo=u.split(',')[1];prev.innerHTML='';const t=new Image();t.src=u;prev.appendChild(t);prev.hidden=false;if(!input.value)input.value='Scrivi per Instagram una didascalia per questa foto di paesaggio, in 2 versioni, con 5 hashtag pertinenti. Non inventare il luogo.';URL.revokeObjectURL(i.src)};i.src=URL.createObjectURL(f);file.value=''};
+async function go(){
+const text=input.value.trim();if(!text||send.disabled)return;
+const key=get('bloom-key')||askKey();if(!key)return;
+send.disabled=true;input.value='';add((photo?'[Foto] ':'')+text,'me');
+const out=add('Sto pensando…','bloom');
+const turn={role:'user',parts:[{text}]};
+try{
+const r=await fetch(URL_API,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({system_instruction:{parts:[{text:RULES}]},contents:[...history.slice(-20),photo?{role:'user',parts:[{inline_data:{mime_type:'image/jpeg',data:photo}},{text}]}:turn]})});
+const j=await r.json();
+if(!r.ok){if([400,401,403].includes(r.status)&&/key/i.test(j.error?.message||''))set('bloom-key','');throw new Error(r.status===429?'Limite gratuito raggiunto, riprova più tardi.':j.error?.message||'Errore '+r.status)}
+const answer=j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('');
+if(!answer)throw new Error('Risposta vuota, riprova.');
+out.textContent=answer;photo=null;prev.hidden=true;history.push(turn,{role:'model',parts:[{text:answer}]});set('bloom-chat',JSON.stringify(history.slice(-40)));
+}catch(e){out.textContent='Non ci sono riuscito: '+e.message;input.value=text}
+send.disabled=false;chat.scrollTop=chat.scrollHeight}
+send.onclick=go;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{input.value=b.dataset.p;input.focus()});
+document.getElementById('new').onclick=()=>{if(send.disabled)return;history=[];set('bloom-chat','[]');draw()};
+draw();
+</script>
+</body>
+</html>
